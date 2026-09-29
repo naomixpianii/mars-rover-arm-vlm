@@ -1,0 +1,77 @@
+# -*- coding: utf-8 -*-
+"""
+Created on Tue Sep 29 11:15:32 2026
+
+@author: naomi
+"""
+
+import cv2
+import ollama
+import os
+from datetime import datetime
+
+def probar_deteccion_posicion_rosa():
+    carpeta = "capturas"
+    if not os.path.exists(carpeta):
+        os.makedirs(carpeta)
+
+    cap = cv2.VideoCapture(0)
+    if not cap.isOpened():
+        print("Error: No se pudo acceder a la cámara.")
+        return
+
+    print(" Presiona ESPACIO para capturar y clasificar.")
+    print(" Presiona 'q' para salir.\n")
+
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        cv2.imshow("Camara - Presiona ESPACIO", frame)
+        key = cv2.waitKey(1) & 0xFF
+
+        if key == ord('q'):
+            break
+
+        elif key == 32:  
+            ahora = datetime.now()
+            nombre_foto = ahora.strftime("foto_%Y%m%d_%H%M%S.jpg")
+            ruta_foto = os.path.join(carpeta, nombre_foto)
+
+            cv2.imwrite(ruta_foto, frame)
+            print(f"\n[+] Foto guardada en: {ruta_foto}")
+            print("Evaluando posición del objeto rosa con LLaVA...")
+
+            # Prompt restrictivo para clasificación de posición
+            prompt_posicion = (
+                "Analiza la imagen enviada:\n"
+                "1. ¿Hay un objeto de color rosa (cualquier tonalidad) presente?\n"
+                "2. Si SÍ hay un objeto rosa, indica en qué mitad de la pantalla está: 'IZQUIERDA', 'DERECHA' o 'CENTRO'.\n"
+                "3. Si NO hay ningún objeto rosa, responde únicamente 'NINGUNO'.\n\n"
+                "Responde ÚNICAMENTE con una de estas cuatro palabras: IZQUIERDA, DERECHA, CENTRO o NINGUNO."
+            )
+
+            try:
+                respuesta = ollama.chat(
+                    model='llava',
+                    messages=[{
+                        'role': 'user',
+                        'content': prompt_posicion,
+                        'images': [ruta_foto]
+                    }],
+        
+                )
+                
+                resultado = respuesta['message']['content'].strip().upper()
+                
+                print(f" RESULTADO DE DETECCIÓN: [ {resultado} ]\n")
+
+            except Exception as e:
+                print(f"\n[!] Error durante el análisis: {e}")
+
+    cap.release()
+    cv2.destroyAllWindows()
+
+if __name__ == "__main__":
+    probar_deteccion_posicion_rosa()
