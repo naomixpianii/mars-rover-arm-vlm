@@ -16,11 +16,11 @@ void loop() {
     comando.trim();
   
     if (comando == "ROSA") {
-      miServo.write(180); 
+      Servo.write(180); 
       delay(1000);
     } 
     else if (comando == "NEUTRO") {
-      miServo.write(90);  // Regresa a la posición neutra previamente establecida
+      Servo.write(90);  
       delay(1000);
     }
   }
