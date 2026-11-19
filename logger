@@ -1,0 +1,139 @@
+# -*- coding: utf-8 -*-
+"""
+Created on Thu Nov  5 10:52:35 2026
+
+@author: naomi
+"""
+
+import csv
+import os
+import sqlite3
+from datetime import datetime
+
+CARPETA_ACTUAL = os.path.dirname(os.path.abspath(__file__))
+ARCHIVO_DB = os.path.join(CARPETA_ACTUAL, "rover_vision.db")
+ARCHIVO_CSV = os.path.join(CARPETA_ACTUAL, "registro_perforacion.csv")
+
+# ==============================================================================
+# PARÁMETROS FÍSICOS EN METROS (Sistema Internacional / Estándar ROS 2)
+# ==============================================================================
+# 1. Centro óptico de la cámara en píxeles (para resolución 1920x1080)
+ORIGEN_CAM_X_PX = 960
+ORIGEN_CAM_Y_PX = 540
+
+# 2. Relación metros por píxel medida a 0.70 m de altura (calibrar con regla)
+ESCALA_X_M_PX = 0.0005  # Ejemplo: 100 px = 0.05 m (5 cm)
+ESCALA_Y_M_PX = 0.0005
+
+# 3. Desfase físico en metros entre el centro de la cámara y el origen del brazo
+OFFSET_BRAZO_X_M = 0.0
+OFFSET_BRAZO_Y_M = 0.0
+
+# 4. Configuración de Z en metros (Distancia medida = 70 cm = 0.70 m)
+Z_SUPERFICIE_CONSTANTE_M = 0.70    # Distancia fija cámara -> suelo idealizado
+Z_PERFORACION_DEFAULT_M = 0.03     # Profundidad estándar a perforar (0.03 m = 3 cm)
+DIRECCION_Z_PERFORACION = 1        # +1 si Z mide distancia hacia abajo (0.70 -> 0.73 m)
+                                   # -1 si Z apunta hacia arriba desde la base
+# ==============================================================================
+
+
+def inicializar_db():
+    conn = sqlite3.connect(ARCHIVO_DB)
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS objetivos_perforacion (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fecha_hora TEXT NOT NULL,
+            frame INTEGER NOT NULL,
+            comando TEXT,
+            etiqueta TEXT NOT NULL,
+            centro_x_px INTEGER NOT NULL,
+            centro_y_px INTEGER NOT NULL,
+            x_m REAL NOT NULL,
+            y_m REAL NOT NULL,
+            z_superficie_m REAL NOT NULL,
+            z_perforacion_m REAL NOT NULL,
+            z_objetivo_m REAL NOT NULL,
+            modo_z TEXT DEFAULT 'constante_0.70m',
+            estado TEXT DEFAULT 'pendiente'
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+inicializar_db()
+
+
+def pixeles_a_metros_rover(centro_x, centro_y, z_superficie=None, z_perforacion=None):
+    """Convierte píxeles 2D a coordenadas (X, Y, Z) en metros para ROS 2 / IK."""
+    dx_px = centro_x - ORIGEN_CAM_X_PX
+    dy_px = ORIGEN_CAM_Y_PX - centro_y  # +Y hacia el frente del rover
+
+    x_m = round(OFFSET_BRAZO_X_M + (dx_px * ESCALA_X_M_PX), 4)
+    y_m = round(OFFSET_BRAZO_Y_M + (dy_px * ESCALA_Y_M_PX), 4)
+
+    z_sup = Z_SUPERFICIE_CONSTANTE_M if z_superficie is None else float(z_superficie)
+    z_perf = Z_PERFORACION_DEFAULT_M if z_perforacion is None else abs(float(z_perforacion))
+    z_obj = round(z_sup + (DIRECCION_Z_PERFORACION * z_perf), 4)
+
+    return x_m, y_m, round(z_sup, 4), round(z_perf, 4), z_obj
+
+
+def guardar_deteccion_csv(
+    frame_num,
+    objeto,
+    x1,
+    y1,
+    x2,
+    y2,
+    comando="Deteccion zona de perforacion",
+    z_perforacion_m=None,
+    z_superficie_override=None,
+    modo_z="constante_0.70m"
+):
+    ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    centro_x = int((x1 + x2) / 2)
+    centro_y = int((y1 + y2) / 2)
+
+    x_m, y_m, z_sup, z_perf, z_obj = pixeles_a_metros_rover(
+        centro_x,
+        centro_y,
+        z_superficie=z_superficie_override,
+        z_perforacion=z_perforacion_m
+    )
+
+    conn = sqlite3.connect(ARCHIVO_DB)
+    cursor = conn.cursor()
+    cursor.execute("""
+        INSERT INTO objetivos_perforacion (
+            fecha_hora, frame, comando, etiqueta,
+            centro_x_px, centro_y_px,
+            x_m, y_m, z_superficie_m, z_perforacion_m, z_objetivo_m,
+            modo_z, estado
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente')
+    """, (
+        ahora, frame_num, comando, objeto,
+        centro_x, centro_y,
+        x_m, y_m, z_sup, z_perf, z_obj,
+        modo_z
+    ))
+    conn.commit()
+    conn.close()
+
+    archivo_nuevo = not os.path.isfile(ARCHIVO_CSV)
+    with open(ARCHIVO_CSV, mode="a", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        if archivo_nuevo:
+            writer.writerow([
+                "Fecha_Hora", "Frame", "Comando", "Etiqueta",
+                "Centro_X_px", "Centro_Y_px",
+                "X_m", "Y_m", "Z_Superficie_m", "Z_Perforacion_m", "Z_Objetivo_m",
+                "Modo_Z", "Estado"
+            ])
+        writer.writerow([
+            ahora, frame_num, comando, objeto,
+            centro_x, centro_y,
+            x_m, y_m, z_sup, z_perf, z_obj,
+            modo_z, "pendiente"
+        ])
